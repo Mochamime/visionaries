@@ -241,7 +241,7 @@ def download_from_r2(
                 object_key = rel_entry
                 local_rel = rel_entry[len(clean_prefix) + 1 :]
             else:
-                object_key = f"{clean_prefix}/{rel_entry}" if clean_prefix else rel_entry
+                object_key =f"{clean_prefix}/archives/{rel_entry}" if clean_prefix else rel_entry
                 local_rel = rel_entry
 
             local_file = (tmp_root / local_rel).resolve()
