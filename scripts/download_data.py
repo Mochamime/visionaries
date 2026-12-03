@@ -232,6 +232,9 @@ def download_from_r2(
     print(f"Using manifest s3://{bucket}/{manifest_key}")
     entries = parse_sha256_manifest(manifest_text)
 
+    # Archivy leží ve stejné složce jako manifest, proto ji odvodíme z manifest_key
+    manifest_dir = manifest_key.rsplit("/", 1)[0] if "/" in manifest_key else ""
+
     with tempfile.TemporaryDirectory(prefix="lakehouse_r2_") as tmp_dir:
         tmp_root = Path(tmp_dir)
         downloaded_items: list[tuple[str, Path]] = []
