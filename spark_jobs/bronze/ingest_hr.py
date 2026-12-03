@@ -9,6 +9,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import StringType, StructField, StructType
 
+# Import shared helper functions to locate folders and start/configure Spark
 from spark_jobs.common.spark_session import (
     get_lakehouse_root,
     get_landing_root,
@@ -16,7 +17,11 @@ from spark_jobs.common.spark_session import (
     join_path,
 )
 
-# Přesné sloupce dle Sekce 3.2 zadání (vše jako StringType pro bezztrátový Bronze)
+# ---------------------------------------------------------------------------
+# 1. Table Schema (Column Definitions for Employees CSV)
+# Every column is loaded as plain text (StringType) and allowed to be empty (nullable=True)
+# so raw Bronze ingestion captures data losslessly without failing on bad formats.
+# ---------------------------------------------------------------------------
 EMPLOYEES_RAW_SCHEMA = StructType(
     [
         StructField("emp_id", StringType(), nullable=True),
@@ -38,10 +43,15 @@ EMPLOYEES_RAW_SCHEMA = StructType(
 )
 
 
+# ---------------------------------------------------------------------------
+# 2. Shared Helper Functions
+# ---------------------------------------------------------------------------
 def _path_exists(spark: SparkSession, path: str) -> bool:
-    """Ověří existenci souboru lokálně i na distribuovaném úložišti (S3/HDFS)."""
+    """Checks if a file exists both locally and on distributed storage (S3/HDFS)."""
+    # For a normal local folder path, use standard Python to check if the file is there
     if not path.startswith(("s3://", "s3a://", "hdfs://", "gs://", "abfs://")):
         return Path(path).exists()
+    # For cloud storage paths (like AWS S3 or Google Cloud), ask Spark's underlying Java engine to check
     jvm = spark._jvm
     hadoop_conf = spark._jsc.hadoopConfiguration()
     fs = jvm.org.apache.hadoop.fs.FileSystem.get(jvm.java.net.URI(path), hadoop_conf)
@@ -49,13 +59,17 @@ def _path_exists(spark: SparkSession, path: str) -> bool:
 
 
 def _write_daily_bronze(df: DataFrame, target_path: str, batch_date: str) -> None:
-    """Přidá technická metadata a idempotentně přepíše pouze daný den (_batch_date)."""
+    """Adds technical metadata and idempotently overwrites only the given day (_batch_date)."""
+    # Stamp every row with 3 tracking columns (batch date, load timestamp, and source file path)
     bronze_df = (
         df.withColumn("_batch_date", F.to_date(F.lit(batch_date)))
         .withColumn("_ingested_at", F.current_timestamp())
         .withColumn("_source_file", F.input_file_name())
     )
 
+    # Save the table in Delta format, partitioned by date (_batch_date).
+    # `replaceWhere` ensures re-running this script for the same day ONLY replaces
+    # that specific day's rows instead of wiping out the entire table's history.
     (
         bronze_df.write.format("delta")
         .mode("overwrite")
@@ -66,6 +80,9 @@ def _write_daily_bronze(df: DataFrame, target_path: str, batch_date: str) -> Non
     )
 
 
+# ---------------------------------------------------------------------------
+# 3. Ingestion Functions (CSV and Parquet)
+# ---------------------------------------------------------------------------
 def ingest_employees(
     spark: SparkSession,
     batch_date: str,
@@ -79,6 +96,7 @@ def ingest_employees(
         print(f"[SKIP] No employees file found for batch_date={batch_date} at {source_path}")
         return
 
+    # Read a standard CSV file using its first row as headers and enforcing our text-only schema
     raw_df = (
         spark.read.option("header", "true")
         .schema(EMPLOYEES_RAW_SCHEMA)
@@ -102,27 +120,33 @@ def ingest_timesheets(
         print(f"[SKIP] No timesheets file found for batch_date={batch_date} at {source_path}")
         return
 
-    # Parquet nese své schéma i typy přímo v sobě, takže ho čteme rovnou beze změny
+    # Parquet files carry their own embedded schema and column types, so we read them directly as-is
     raw_df = spark.read.parquet(source_path)
 
     _write_daily_bronze(raw_df, target_path, batch_date)
     print(f"Ingested {raw_df.count()} rows into bronze/timesheets for batch_date={batch_date}")
 
 
+# ---------------------------------------------------------------------------
+# 4. Main Runner & Command-Line Setup
+# ---------------------------------------------------------------------------
 def run(
     spark: SparkSession,
     batch_date: str,
     landing_root: str | None = None,
     lakehouse_root: str | None = None,
 ) -> None:
+    # Resolve default input/output root folders unless custom paths were passed in
     resolved_landing = get_landing_root(landing_root)
     resolved_lakehouse = get_lakehouse_root(lakehouse_root)
 
+    # Run both HR data loaders sequentially
     ingest_employees(spark, batch_date, resolved_landing, resolved_lakehouse)
     ingest_timesheets(spark, batch_date, resolved_landing, resolved_lakehouse)
 
 
 def parse_args() -> argparse.Namespace:
+    # Set up command-line flags (e.g., `python script.py --batch-date 2026-12-03`)
     parser = argparse.ArgumentParser(description="Ingest HR datasets into Bronze Delta.")
     parser.add_argument("--batch-date", required=True, help="Logical batch date (YYYY-MM-DD).")
     parser.add_argument("--landing-root", default=None, help="Override Landing Zone path.")
@@ -131,9 +155,11 @@ def parse_args() -> argparse.Namespace:
 
 
 if __name__ == "__main__":
+    # Entrypoint when the script is executed directly
     args = parse_args()
     spark = get_spark_session("bronze-ingest-hr")
     try:
         run(spark, args.batch_date, args.landing_root, args.lakehouse_root)
     finally:
+        # Always shut down Spark cleanly at the end, even if an error happened
         spark.stop()
