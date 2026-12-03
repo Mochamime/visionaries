@@ -145,7 +145,7 @@ def transform_invoices(
         F.when(F.col("inv_id").isNull(), F.lit("missing_inv_id")),
         F.when(F.col("client_id").isNull(), F.lit("missing_client_id")),
         F.when(F.col("project_id").isNull(), F.lit("missing_project_id")),
-        F.when(F.col("_is_orphan_project").isTrue(), F.lit("orphan_project_id")),
+        F.when(F.col("_is_orphan_project") == F.lit(True), F.lit("orphan_project_id")), 
         F.when(
             F.col("amount_num").isNull() | (F.col("amount_num") == 0.0),
             F.lit("invalid_or_zero_amount"),
