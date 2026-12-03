@@ -9,6 +9,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import StringType, StructField, StructType
 
+# Import shared path helpers and SparkSession builder from the common module
 from spark_jobs.common.spark_session import (
     get_lakehouse_root,
     get_landing_root,
@@ -16,6 +17,11 @@ from spark_jobs.common.spark_session import (
     join_path,
 )
 
+# ---------------------------------------------------------------------------
+# 1. Raw Schemas
+# Enforce all fields as nullable StringType at the Bronze layer so ingestion
+# never fails due to unexpected data types or malformed source values.
+# ---------------------------------------------------------------------------
 CRM_EVENTS_RAW_SCHEMA = StructType(
     [
         StructField("event_id", StringType(), nullable=True),
@@ -38,10 +44,14 @@ EMPLOYEE_SURVEYS_RAW_SCHEMA = StructType(
 )
 
 
+# ---------------------------------------------------------------------------
+# 2. Helper Functions
+# ---------------------------------------------------------------------------
 def _path_exists(spark: SparkSession, path: str) -> bool:
-    """Ověří existenci souboru lokálně i na distribuovaném úložišti (S3/HDFS)."""
+    """Check file existence on both local disk and distributed storage (S3/HDFS/etc.)."""
     if not path.startswith(("s3://", "s3a://", "hdfs://", "gs://", "abfs://")):
         return Path(path).exists()
+    # Use Hadoop's FileSystem API via PySpark's JVM bridge for cloud/HDFS URIs
     jvm = spark._jvm
     hadoop_conf = spark._jsc.hadoopConfiguration()
     fs = jvm.org.apache.hadoop.fs.FileSystem.get(jvm.java.net.URI(path), hadoop_conf)
@@ -49,13 +59,15 @@ def _path_exists(spark: SparkSession, path: str) -> bool:
 
 
 def _write_daily_bronze(df: DataFrame, target_path: str, batch_date: str) -> None:
-    """Přidá technická metadata a idempotentně přepíše pouze daný den (_batch_date)."""
+    """Attach audit metadata and idempotently overwrite only the target batch partition."""
     bronze_df = (
-        df.withColumn("_batch_date", F.to_date(F.lit(batch_date)))
-        .withColumn("_ingested_at", F.current_timestamp())
-        .withColumn("_source_file", F.input_file_name())
+        df.withColumn("_batch_date", F.to_date(F.lit(batch_date)))  # Partition key
+        .withColumn("_ingested_at", F.current_timestamp())  # Audit timestamp
+        .withColumn("_source_file", F.input_file_name())  # Data lineage
     )
 
+    # Dynamic partition overwrite: replaces only rows matching `replaceWhere`
+    # while leaving all other dates in the Delta table untouched.
     (
         bronze_df.write.format("delta")
         .mode("overwrite")
@@ -66,6 +78,11 @@ def _write_daily_bronze(df: DataFrame, target_path: str, batch_date: str) -> Non
     )
 
 
+# ---------------------------------------------------------------------------
+# 3. Dataset Ingestion Routines
+# Read raw JSONL lines as plain text, parse against the explicit schema,
+# and write to the corresponding Bronze Delta table.
+# ---------------------------------------------------------------------------
 def ingest_crm_events(
     spark: SparkSession,
     batch_date: str,
@@ -79,6 +96,7 @@ def ingest_crm_events(
         print(f"[SKIP] No crm_events file found for batch_date={batch_date} at {source_path}")
         return
 
+    # Read line-by-line as text first, then parse JSON safely using from_json
     raw_lines = spark.read.text(source_path)
     parsed_df = raw_lines.select(
         F.from_json(F.col("value"), CRM_EVENTS_RAW_SCHEMA).alias("data")
@@ -110,6 +128,10 @@ def ingest_employee_surveys(
     print(f"Ingested {parsed_df.count()} rows into bronze/employee_surveys for batch_date={batch_date}")
 
 
+# ---------------------------------------------------------------------------
+# 4. Orchestration & CLI Entrypoint
+# Resolve environment paths, execute both ingestion steps, and manage Spark lifecycle.
+# ---------------------------------------------------------------------------
 def run(
     spark: SparkSession,
     batch_date: str,
@@ -137,4 +159,5 @@ if __name__ == "__main__":
     try:
         run(spark, args.batch_date, args.landing_root, args.lakehouse_root)
     finally:
+        # Ensure Spark cluster/local resources are cleanly released on exit or error
         spark.stop()
