@@ -103,7 +103,7 @@ def test_download_from_r2_manifest_driven_zip_extraction(tmp_path: Path) -> None
     fake_client = _FakeR2Client(
         {
             "course-2026/MANIFEST.sha256": f"{zip_sha}  corptech_200d.zip\n".encode("utf-8"),
-            "course-2026/corptech_200d.zip": zip_bytes,
+            "course-2026/archives/corptech_200d.zip": zip_bytes,
         }
     )
 
@@ -158,7 +158,7 @@ def test_download_from_r2_fails_on_checksum_mismatch(tmp_path: Path) -> None:
     fake_client = _FakeR2Client(
         {
             "course-2026/MANIFEST.sha256": f"{wrong_sha}  corptech_200d.zip\n".encode("utf-8"),
-            "course-2026/corptech_200d.zip": zip_bytes,
+            "course-2026/archives/corptech_200d.zip": zip_bytes,
         }
     )
 
