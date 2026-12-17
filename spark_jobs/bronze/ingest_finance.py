@@ -29,6 +29,7 @@ FX_RATES_RAW_SCHEMA = StructType(
         StructField("currency_from", StringType(), nullable=True),
         StructField("currency_to", StringType(), nullable=True),
         StructField("rate", StringType(), nullable=True),
+        StructField("_corrupt_record", StringType(), nullable=True),
     ]
 )
 
@@ -41,6 +42,7 @@ INVOICES_RAW_SCHEMA = StructType(
         StructField("currency", StringType(), nullable=True),
         StructField("issued_at", StringType(), nullable=True),
         StructField("paid_at", StringType(), nullable=True),
+        StructField("_corrupt_record", StringType(), nullable=True),
     ]
 )
 
@@ -52,6 +54,7 @@ EXPENSES_RAW_SCHEMA = StructType(
         StructField("amount", StringType(), nullable=True),
         StructField("currency", StringType(), nullable=True),
         StructField("expense_date", StringType(), nullable=True),
+        StructField("_corrupt_record", StringType(), nullable=True),
     ]
 )
 
@@ -113,7 +116,7 @@ def ingest_fx_rates(
 
     # Read a standard multi-line JSON file using our predefined column schema
     raw_df = (
-        spark.read.option("multiLine", "true")
+        spark.read.option("multiLine", "true").option("mode", "PERMISSIVE").option("columnNameOfCorruptRecord", "_corrupt_record")
         .schema(FX_RATES_RAW_SCHEMA)
         .json(source_path)
     )
@@ -135,11 +138,13 @@ def ingest_invoices(
         print(f"[SKIP] No invoices file found for batch_date={batch_date} at {source_path}")
         return
 
-    # Read JSONL (one JSON object per line) as plain text first, then unpack each line into columns
-    raw_lines = spark.read.text(source_path)
-    parsed_df = raw_lines.select(
-        F.from_json(F.col("value"), INVOICES_RAW_SCHEMA).alias("data")
-    ).select("data.*")
+    # Read JSONL (one JSON object per line); malformed lines are kept in _corrupt_record
+    parsed_df = (
+        spark.read.option("mode", "PERMISSIVE")
+        .option("columnNameOfCorruptRecord", "_corrupt_record")
+        .schema(INVOICES_RAW_SCHEMA)
+        .json(source_path)
+    )
 
     _write_daily_bronze(parsed_df, target_path, batch_date)
     print(f"Ingested {parsed_df.count()} rows into bronze/invoices for batch_date={batch_date}")
@@ -160,7 +165,7 @@ def ingest_expenses(
 
     # Read a standard comma-separated file (CSV) where the first row contains column headers
     raw_df = (
-        spark.read.option("header", "true")
+        spark.read.option("header", "true").option("mode", "PERMISSIVE").option("columnNameOfCorruptRecord", "_corrupt_record")
         .schema(EXPENSES_RAW_SCHEMA)
         .csv(source_path)
     )

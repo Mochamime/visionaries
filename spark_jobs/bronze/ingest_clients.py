@@ -40,6 +40,7 @@ CLIENTS_RAW_SCHEMA = StructType(
         StructField("client_id", StringType(), nullable=True),
         StructField("client_name", StringType(), nullable=True),
         StructField("tier", StringType(), nullable=True),
+        StructField("_corrupt_record", StringType(), nullable=True),
     ]
 )
 
@@ -63,7 +64,7 @@ def ingest_clients(
     target_path = join_path(resolved_lakehouse, "bronze", "clients")
 
     # Read the CSV file using its first row as headers and enforcing our text-only schema
-    raw_df = spark.read.option("header", "true").schema(CLIENTS_RAW_SCHEMA).csv(source_path)
+    raw_df = spark.read.option("header", "true").option("mode", "PERMISSIVE").option("columnNameOfCorruptRecord", "_corrupt_record").schema(CLIENTS_RAW_SCHEMA).csv(source_path)
 
     # Stamp every row with 3 tracking columns (batch date, load timestamp, and source file path)
     bronze_df = (

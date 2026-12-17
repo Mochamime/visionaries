@@ -29,6 +29,7 @@ CRM_EVENTS_RAW_SCHEMA = StructType(
         StructField("event_type", StringType(), nullable=True),
         StructField("timestamp", StringType(), nullable=True),
         StructField("payload", StringType(), nullable=True),
+        StructField("_corrupt_record", StringType(), nullable=True),
     ]
 )
 
@@ -40,6 +41,7 @@ EMPLOYEE_SURVEYS_RAW_SCHEMA = StructType(
         StructField("enps_score", StringType(), nullable=True),
         StructField("overall_comment", StringType(), nullable=True),
         StructField("answers", StringType(), nullable=True),
+        StructField("_corrupt_record", StringType(), nullable=True),
     ]
 )
 
@@ -96,11 +98,13 @@ def ingest_crm_events(
         print(f"[SKIP] No crm_events file found for batch_date={batch_date} at {source_path}")
         return
 
-    # Read line-by-line as text first, then parse JSON safely using from_json
-    raw_lines = spark.read.text(source_path)
-    parsed_df = raw_lines.select(
-        F.from_json(F.col("value"), CRM_EVENTS_RAW_SCHEMA).alias("data")
-    ).select("data.*")
+    # Read JSONL with the native JSON reader; malformed lines are kept in _corrupt_record
+    parsed_df = (
+        spark.read.option("mode", "PERMISSIVE")
+        .option("columnNameOfCorruptRecord", "_corrupt_record")
+        .schema(CRM_EVENTS_RAW_SCHEMA)
+        .json(source_path)
+    )
 
     _write_daily_bronze(parsed_df, target_path, batch_date)
     print(f"Ingested {parsed_df.count()} rows into bronze/crm_events for batch_date={batch_date}")
@@ -119,10 +123,12 @@ def ingest_employee_surveys(
         print(f"[SKIP] No employee_surveys drop for batch_date={batch_date}")
         return
 
-    raw_lines = spark.read.text(source_path)
-    parsed_df = raw_lines.select(
-        F.from_json(F.col("value"), EMPLOYEE_SURVEYS_RAW_SCHEMA).alias("data")
-    ).select("data.*")
+    parsed_df = (
+        spark.read.option("mode", "PERMISSIVE")
+        .option("columnNameOfCorruptRecord", "_corrupt_record")
+        .schema(EMPLOYEE_SURVEYS_RAW_SCHEMA)
+        .json(source_path)
+    )
 
     _write_daily_bronze(parsed_df, target_path, batch_date)
     print(f"Ingested {parsed_df.count()} rows into bronze/employee_surveys for batch_date={batch_date}")

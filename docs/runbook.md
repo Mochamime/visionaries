@@ -107,11 +107,36 @@ docker compose exec airflow-scheduler airflow dags trigger medallion_daily_pipel
 
 <!-- TODO: Document how long the 14-day slice and 200-day backfill took, and any concurrency/pool settings you tuned. -->
 
+### Bronze 200-day backfill (verified 2026-12-17)
+
+The Bronze tasks in the DAG are still placeholders, so the 200-day Bronze load is run with
+`scripts/bronze_backfill.py`, which calls the same Bronze job functions for every date in one
+SparkSession. Note: `spark-submit` is not on `PATH` in the Spark image, use `/opt/spark/bin/spark-submit`.
+
+```bash
+docker compose exec spark-master /opt/spark/bin/spark-submit \
+  /opt/workspace/scripts/bronze_backfill.py --start 2026-01-01 --end 2026-07-19
+```
+
+Took 6 512 s (~1 h 48 min) on 2 worker cores / 2 GB. Result: 1 516 871 rows, 1 161 source files
+(see `docs/bronze_200d_metrics.md`).
+
 ---
 
 ## 5. Idempotency Verification Procedure
 
 <!-- TODO: Run the same `batch_date` twice (e.g., `2026-01-05`) across Bronze, Silver, Quarantine, Gold, and `dq_audit_results`, and document the verification commands and observed row counts proving zero duplicates. -->
+
+**Bronze (verified 2026-12-17):** snapshot counts, rerun all Bronze jobs for `2026-01-05`, compare.
+Result: 1 516 871 → 1 516 871, delta 0 on every table.
+
+```bash
+docker compose exec spark-master /opt/spark/bin/spark-submit /opt/workspace/scripts/bronze_metrics.py --snapshot
+for j in ingest_clients ingest_reference ingest_hr ingest_finance ingest_crm_surveys; do
+  docker compose exec spark-master /opt/spark/bin/spark-submit /opt/workspace/spark_jobs/bronze/$j.py --batch-date 2026-01-05
+done
+docker compose exec spark-master /opt/spark/bin/spark-submit /opt/workspace/scripts/bronze_metrics.py --compare
+```
 
 ```bash
 # Example verification command template:

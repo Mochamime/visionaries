@@ -27,6 +27,7 @@ PROJECTS_RAW_SCHEMA = StructType(
         StructField("client_id", StringType(), nullable=True),
         StructField("budget_eur", StringType(), nullable=True),
         StructField("status", StringType(), nullable=True),
+        StructField("_corrupt_record", StringType(), nullable=True),
     ]
 )
 
@@ -37,6 +38,7 @@ SURVEY_QUESTIONS_RAW_SCHEMA = StructType(
         StructField("scale_min", StringType(), nullable=True),
         StructField("scale_max", StringType(), nullable=True),
         StructField("prompt_text", StringType(), nullable=True),
+        StructField("_corrupt_record", StringType(), nullable=True),
     ]
 )
 
@@ -77,7 +79,7 @@ def ingest_projects(
 
     # Read a standard CSV file using its first row as headers and enforcing our text-only schema
     raw_df = (
-        spark.read.option("header", "true")
+        spark.read.option("header", "true").option("mode", "PERMISSIVE").option("columnNameOfCorruptRecord", "_corrupt_record")
         .schema(PROJECTS_RAW_SCHEMA)
         .csv(source_path)
     )
@@ -97,7 +99,7 @@ def ingest_survey_questions(
 
     # Read a multi-line JSON file using our predefined column schema
     raw_df = (
-        spark.read.option("multiLine", "true")
+        spark.read.option("multiLine", "true").option("mode", "PERMISSIVE").option("columnNameOfCorruptRecord", "_corrupt_record")
         .schema(SURVEY_QUESTIONS_RAW_SCHEMA)
         .json(source_path)
     )

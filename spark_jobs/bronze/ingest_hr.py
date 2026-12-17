@@ -39,6 +39,7 @@ EMPLOYEES_RAW_SCHEMA = StructType(
         StructField("termination_date", StringType(), nullable=True),
         StructField("churn_type", StringType(), nullable=True),
         StructField("snapshot_date", StringType(), nullable=True),
+        StructField("_corrupt_record", StringType(), nullable=True),
     ]
 )
 
@@ -98,7 +99,7 @@ def ingest_employees(
 
     # Read a standard CSV file using its first row as headers and enforcing our text-only schema
     raw_df = (
-        spark.read.option("header", "true")
+        spark.read.option("header", "true").option("mode", "PERMISSIVE").option("columnNameOfCorruptRecord", "_corrupt_record")
         .schema(EMPLOYEES_RAW_SCHEMA)
         .csv(source_path)
     )
@@ -121,7 +122,9 @@ def ingest_timesheets(
         return
 
     # Parquet files carry their own embedded schema and column types, so we read them directly as-is
-    raw_df = spark.read.parquet(source_path)
+    raw_df = spark.read.parquet(source_path).withColumn(
+        "_corrupt_record", F.lit(None).cast("string")
+    )
 
     _write_daily_bronze(raw_df, target_path, batch_date)
     print(f"Ingested {raw_df.count()} rows into bronze/timesheets for batch_date={batch_date}")
